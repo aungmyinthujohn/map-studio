@@ -7961,6 +7961,231 @@ body.ui-hidden .wp-pop{display:none!important}
      11. AUTOSAVE & INIT
      ========================================================================== */
   const STORAGE_KEY = 'map_studio_dialkit_v5';
+  const EXAMPLE_SHOWN_KEY = 'map_studio_example_shown_v1';
+
+  function buildYangonExampleProject() {
+    const length = 12;
+    const basePins = [
+      { id: 'pin_yg_sule', lng: 96.1588, lat: 16.7745, title: 'Sule Pagoda', subtitle: 'Downtown Yangon', color: '#ef4444' },
+      { id: 'pin_yg_shwedagon', lng: 96.1496, lat: 16.7983, title: 'Shwedagon Pagoda', subtitle: 'U Wisara Rd', color: '#f59e0b' },
+      { id: 'pin_yg_junction', lng: 96.1318, lat: 16.8172, title: 'Junction Square', subtitle: 'Pyay Rd, Kamaryut', color: '#10b981' },
+      { id: 'pin_yg_inya', lng: 96.1528, lat: 16.8335, title: 'Inya Lake', subtitle: 'Kabar Aye Pagoda Rd', color: '#3b82f6' }
+    ];
+
+    // Road-aligned Yangon fallback polyline (stays on roads, south & east of Inya Lake)
+    const rawCoords = [
+      [96.1588, 16.7745], [96.1585, 16.7785], [96.1540, 16.7795],
+      [96.1485, 16.7815], [96.1475, 16.7875], [96.1496, 16.7983],
+      [96.1478, 16.8015], [96.1415, 16.8050], [96.1355, 16.8105],
+      [96.1318, 16.8172], [96.1308, 16.8222], [96.1365, 16.8218],
+      [96.1435, 16.8215], [96.1518, 16.8235], [96.1525, 16.8285],
+      [96.1528, 16.8335]
+    ];
+
+    // Subdivide segments smoothly so vehicle & line reveal animate fluidly
+    const coords = [];
+    for (let i = 0; i < rawCoords.length - 1; i++) {
+      const a = rawCoords[i], b = rawCoords[i + 1];
+      for (let s = 0; s < 6; s++) {
+        const u = s / 6;
+        coords.push([a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u]);
+      }
+    }
+    coords.push(rawCoords[rawCoords.length - 1]);
+
+    const cumDist = [0];
+    let totalDist = 0;
+    for (let i = 1; i < coords.length; i++) {
+      totalDist += Math.hypot(coords[i][0] - coords[i - 1][0], coords[i][1] - coords[i - 1][1]);
+      cumDist.push(totalDist);
+    }
+    if (totalDist <= 0) totalDist = 1;
+
+    const pinFracs = basePins.map(pin => {
+      let bestDist = 0, bestErr = Infinity;
+      for (let i = 0; i < coords.length; i++) {
+        const err = Math.hypot(coords[i][0] - pin.lng, coords[i][1] - pin.lat);
+        if (err < bestErr) { bestErr = err; bestDist = cumDist[i]; }
+      }
+      return { pinId: pin.id, frac: clamp(bestDist / totalDist, 0, 1) };
+    });
+
+    const center = { lng: 96.1470, lat: 16.8040 };
+    const camZoom = 13.4;
+    const camPitch = 54;
+    const camFov = 36.87;
+    const startBearing = -20;
+
+    const pins = basePins.map((bp, idx) => {
+      const frac = pinFracs[idx]?.frac ?? (idx / (basePins.length - 1));
+      const revealTime = idx === 0 ? 0 : Number((frac * length).toFixed(2));
+      return {
+        id: bp.id, lng: bp.lng, lat: bp.lat,
+        hidden: false, hideRing: false, anchor: 'bottom',
+        shape: 'teardrop', color: bp.color, accent: '#ffffff', scale: 1.05,
+        customImg: null, useImage: false, hideIcon: false,
+        sideImg: null, showSideImg: false, sideImgSize: 48, sideImgLayout: 'beside', sideImgFit: 'contain', sideImgRadius: 6, sideImgNoBg: false, sideImgShadow: false,
+        title: bp.title, subtitle: bp.subtitle, bold: true, italic: false, underline: false, uppercase: false,
+        fontSize: 12, labelPos: 'right', labelBg: 'light', textColor: '#09090b',
+        font: 'Inter', pinAnim: 'pulse',
+        revealMode: 'route', revealEffect: 'pop', revealTime, revealDuration: 0.45,
+        glbName: '', glbScale: 50, glbRot: 0, glbHeight: 0, glbOffsetX: 0, glbOffsetY: 0, glbScaleLock: false, glbShadeless: false, glbBrightness: 1.0, glbAnim: 'none', glbClipMode: 'animation', glbClipIndex: 0, glbScene: null,
+        pinGlbName: '', pinGlbScale: 50, pinGlbRot: 0, pinGlbHeight: 0, pinGlbOffsetX: 0, pinGlbOffsetY: 0, pinGlbScaleLock: false, pinGlbShadeless: false, pinGlbBrightness: 1.0, pinGlbAnim: 'none', pinGlbClipMode: 'animation', pinGlbClipIndex: 0, pinGlbScene: null
+      };
+    });
+
+    const keys = [
+      ...[0, 0.25, 0.5, 0.75, 1].map((f, i) => ({
+        t: Number((length * f).toFixed(2)),
+        lng: center.lng, lat: center.lat,
+        zoom: camZoom, pitch: camPitch,
+        bearing: startBearing + i * 90,
+        fov: camFov,
+        layer: 'camera', type: 'orbit',
+        interp: 'linear', easing: 'linear',
+        bezier: [...BEZIER_PRESETS.linear], locked: false
+      })),
+      ...pins.map(pin => ({
+        t: pin.revealTime,
+        lng: pin.lng, lat: pin.lat,
+        zoom: camZoom, pitch: camPitch,
+        bearing: startBearing, fov: camFov,
+        layer: 'pins', type: 'marker',
+        interp: 'bezier', easing: 'easeOutBack',
+        bezier: [...BEZIER_PRESETS.easeOutBack], locked: false,
+        pinId: pin.id
+      }))
+    ].sort((a, b) => a.t - b.t);
+
+    return {
+      version: 7,
+      uiTheme: 'dark',
+      baseMap: 'gmaps',
+      satellite: false,
+      googleMapEffect: 'normal',
+      routeColor: '#3b82f6',
+      routeCasingColor: '#ffffff',
+      routeWidth: 5,
+      routePath: { coords, cumDist, totalDist, pinFracs },
+      routeAnimEnabled: true,
+      routeCamAnimEnabled: false,
+      routeFollowHeading: false,
+      routeShowLine: true,
+      routeVehicleEnabled: true,
+      routeVehicleShape: 'car',
+      routeVehicleColor: '#f59e0b',
+      routeVehicleScale: 24,
+      terrainEnabled: false,
+      layers: {
+        allLabels: true,
+        places: false,
+        wards: false,
+        businesses: false,
+        streets: true,
+        transit: false,
+        waterParks: false,
+        houseNumbers: false,
+        shields: true,
+        buildings: false
+      },
+      overlayLayers: {
+        land: true,
+        water: false,
+        parks: false,
+        highways: true,
+        roads: true,
+        buildings: false,
+        labels: true
+      },
+      flowString: {
+        enabled: true,
+        animEnabled: true,
+        style: 'dashed',
+        color: '#38bdf8',
+        width: 3.2,
+        preset: 'flow',
+        curve: 0.35,
+        arc: 0.55,
+        mode: 'chain',
+        glow: true,
+        label: false,
+        labelText: ''
+      },
+      pins,
+      keys,
+      length,
+      defaultEasing: 'easeInOut',
+      defaultInterp: 'bezier',
+      pathMode: 'arc',
+      camera: { center, zoom: camZoom, pitch: camPitch, bearing: startBearing, fov: camFov }
+    };
+  }
+
+  function loadExampleProject(autoPlay = true) {
+    try {
+      fileCtx.handle = null;
+      fileCtx.name = 'Yangon Showcase.json';
+      const ex = buildYangonExampleProject();
+      loadProjectObject(ex);
+      state.loop = true;
+      const loopBtn = document.getElementById('btn-loop');
+      const loopLbl = document.getElementById('loop-label');
+      if (loopBtn) loopBtn.classList.add('active');
+      if (loopLbl) loopLbl.textContent = 'Loop: On';
+      state.playhead = 0;
+      applyCameraAtTime(0);
+      renderTimeline();
+      updateRoadRouteAppearance();
+      updateRoadRouteProgress(0);
+      renderFlowStringCanvas(0);
+      if (autoPlay) togglePlayback(true);
+      showToast('Loaded Yangon Showcase Example');
+      // Fetch exact road geometry via OSRM without replacing the camera orbit keyframes
+      (async () => {
+        try {
+          const pins = state.pins.filter(p => !p.hidden);
+          if (pins.length < 2) return;
+          const coordStr = pins.map(p => `${p.lng.toFixed(6)},${p.lat.toFixed(6)}`).join(';');
+          const res = await fetch(`https://router.project-osrm.org/route/v1/driving/${coordStr}?overview=full&geometries=geojson`);
+          const data = await res.json();
+          const coords = data?.code === 'Ok' && data.routes?.[0]?.geometry?.coordinates?.length >= 2
+            ? data.routes[0].geometry.coordinates
+            : null;
+          if (!coords) return;
+          const cumDist = [0];
+          let totalDist = 0;
+          for (let i = 1; i < coords.length; i++) {
+            totalDist += Math.hypot(coords[i][0] - coords[i - 1][0], coords[i][1] - coords[i - 1][1]);
+            cumDist.push(totalDist);
+          }
+          if (totalDist <= 0) totalDist = 1;
+          const pinFracs = pins.map(pin => {
+            let bestDist = 0, bestErr = Infinity;
+            for (let i = 0; i < coords.length; i++) {
+              const err = Math.hypot(coords[i][0] - pin.lng, coords[i][1] - pin.lat);
+              if (err < bestErr) { bestErr = err; bestDist = cumDist[i]; }
+            }
+            return { pinId: pin.id, frac: clamp(bestDist / totalDist, 0, 1) };
+          });
+          state.routePath = { coords, cumDist, totalDist, pinFracs };
+          pins.forEach((pin, idx) => {
+            const rt = idx === 0 ? 0 : Number(((pinFracs[idx]?.frac ?? 0) * state.length).toFixed(2));
+            pin.revealTime = rt;
+            const kf = state.keys.find(k => (k.layer === 'pins' || k.type === 'marker') && k.pinId === pin.id);
+            if (kf) kf.t = rt;
+          });
+          state.keys.sort((a, b) => a.t - b.t);
+          setupRoadRouteLayers();
+          updateRoadRouteAppearance();
+          updateRoadRouteProgress(state.playhead);
+          renderTimeline();
+          renderPinsDOM();
+        } catch (_) {}
+      })();
+    } catch (err) {
+      console.error('Example load failed:', err);
+    }
+  }
 
   function buildProjectObject() {
     return {
@@ -9568,7 +9793,7 @@ body.ui-hidden .wp-pop{display:none!important}
     const build = () => {
       const recent = getRecent();
       const item = (label, key, id, dis) => `<button class="fm-item" data-act="${id}" ${dis ? 'disabled' : ''}><span>${label}</span><kbd>${key || ''}</kbd></button>`;
-      menu.innerHTML = item('New', '', 'new') + item('Open…', 'Ctrl+O', 'open') +
+      menu.innerHTML = item('New', '', 'new') + item('Open…', 'Ctrl+O', 'open') + item('Example File', '', 'example') +
         '<div class="fm-label">Open Recent</div>' +
         (recent.length ? recent.map((r, i) => item(r.name + (r.data ? '' : ' (not cached)'), new Date(r.time).toLocaleDateString(), 'recent' + i, !r.data)).join('') : item('No recent files', '', 'x', true)) +
         (recent.length ? item('Clear recent', '', 'clear') : '') +
@@ -9584,6 +9809,7 @@ body.ui-hidden .wp-pop{display:none!important}
     menu.onclick = e => {
       const b = e.target.closest('.fm-item'); if (!b || b.disabled) return; const a = b.dataset.act; close();
       if (a === 'new') newProject(); else if (a === 'open') pickFile('.json,application/json', (t, n) => { fileCtx.handle = null; openProjectText(t, n); });
+      else if (a === 'example') loadExampleProject(true);
       else if (a.startsWith('recent')) { const r = getRecent()[+a.slice(6)]; if (r?.data) { fileCtx.handle = null; openProjectText(r.data, r.name); } }
       else if (a === 'clear') localStorage.removeItem(RECENT_KEY);
       else if (a === 'save') saveProject(false); else if (a === 'saveas') saveProject(true);
@@ -9654,9 +9880,16 @@ body.ui-hidden .wp-pop{display:none!important}
   window.addEventListener('DOMContentLoaded', () => {
     buildThemeGrid(); bindAllEvents(); initFileMenu(); initMap(); renderTimeline(); renderPinList(); syncPinEditor();
     try {
+      const exampleShown = localStorage.getItem(EXAMPLE_SHOWN_KEY);
       const saved = localStorage.getItem(STORAGE_KEY);
-      if (saved) loadProjectObject(JSON.parse(saved));
-      else { applyUITheme('dark'); syncUIFromState(); }
+      if (!exampleShown) {
+        localStorage.setItem(EXAMPLE_SHOWN_KEY, '1');
+        loadExampleProject(true);
+      } else if (saved) {
+        loadProjectObject(JSON.parse(saved));
+      } else {
+        applyUITheme('dark'); syncUIFromState();
+      }
     } catch { applyUITheme('dark'); syncUIFromState(); }
     setInterval(() => { if (!isRenderingVideo) { try { localStorage.setItem(STORAGE_KEY, JSON.stringify(buildProjectObject())); } catch {} } }, 2000);
     requestAnimationFrame(mainAnimationLoop);
